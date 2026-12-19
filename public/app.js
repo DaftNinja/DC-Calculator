@@ -566,8 +566,8 @@ function update() {
   setText("headerSummary", halls + " Halls · " + totalMw.toFixed(1) + " MW · " + fmtCurM(totalCapex) + " Capex");
   setText("kpiCapex", fmtCurM(totalCapex));
   setText("kpiYoc", "Yield on Cost: " + yocPct.toFixed(2) + "%");
-  setText("kpiSchedule", totalWeeks + " wks");
-  setText("kpiScheduleSub", buildYears.toFixed(2) + " yrs total phases");
+  setText("kpiWeeks", totalWeeks + " wks");
+  setText("kpiYears", buildYears.toFixed(2) + " yrs total phases");
   setText("kpiExit", fmtCurM(grossExit));
   setText("kpiNoi", "Stabilized NOI: " + fmtCurM(stabilizedNoi, 1) + "/yr (" + (isNoiLocked ? "Locked" : "Auto") + ")");
 
@@ -644,10 +644,10 @@ function update() {
   setText("kpiIrrPreLeased", isFinite(irrPreLeased) ? irrPreLeased.toFixed(1) + "%" : "N/A");
   setText("kpiExitTiming", "OFCI RFS (" + halls + " halls) + 9m · ~" + exitYears.toFixed(2) + " yrs");
   setText("kpiIrrBase", isFinite(irrBase) ? irrBase.toFixed(1) + "%" : "N/A");
-  setText("kpiIrrStaged", isFinite(irrStaged) ? "Staged OFCI IRR: " + irrStaged.toFixed(1) + "%" : "Staged OFCI IRR: N/A");
+  setText("kpiIrrPhased", isFinite(irrStaged) ? "Staged OFCI IRR: " + irrStaged.toFixed(1) + "%" : "Staged OFCI IRR: N/A");
   setText("kpiIrrDelay", isFinite(irrDelay) ? irrDelay.toFixed(1) + "%" : "N/A");
   const dragBps = isFinite(irrBase) && isFinite(irrDelay) ? Math.round((irrDelay - irrBase) * 100) : 0;
-  setText("kpiDelayDrag", "Delay Drag: " + (dragBps >= 0 ? "+" : "") + dragBps + " bps");
+  setText("kpiIrrSpread", "Delay Drag: " + (dragBps >= 0 ? "+" : "") + dragBps + " bps");
 
   updateIrrBridge({
     totalCapex: totalCapex, ltc: ltcPct / 100, debtRate: debtRate,
