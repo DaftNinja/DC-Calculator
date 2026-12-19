@@ -142,6 +142,31 @@ function cumulative(cf) {
   return out;
 }
 
+function isNarrow() {
+  return typeof window !== "undefined" && window.innerWidth <= 640;
+}
+
+// Legend and tick sizes for the cash flow chart, re-applied when the screen size changes
+function applyCashChartSizing(chart) {
+  const narrow = isNarrow();
+  const o = chart.options;
+  o.plugins.legend.position = narrow ? "bottom" : "top";
+  o.plugins.legend.labels.boxWidth = narrow ? 10 : 14;
+  o.plugins.legend.labels.font = { size: narrow ? 10 : 12 };
+  o.scales.x.ticks.font = { size: narrow ? 10 : 12 };
+  o.scales.y.ticks.font = { size: narrow ? 10 : 12 };
+  o.scales.y.ticks.maxTicksLimit = narrow ? 6 : 11;
+}
+
+function applyBridgeSizing(chart) {
+  const narrow = isNarrow();
+  chart.options.scales.x.ticks.font = { size: narrow ? 9 : 12 };
+  chart.options.scales.x.ticks.maxRotation = narrow ? 50 : 0;
+  chart.options.scales.x.ticks.minRotation = narrow ? 50 : 0;
+  chart.options.scales.y.ticks.font = { size: narrow ? 10 : 12 };
+  chart.$labelFont = narrow ? "bold 9px sans-serif" : "bold 11px sans-serif";
+}
+
 let cashChart = null;
 let irrBridgeChart = null;
 
@@ -171,6 +196,7 @@ function initChart() {
       responsive: true,
       maintainAspectRatio: false,
       interaction: { mode: "index", intersect: false },
+      onResize: function(chart) { applyCashChartSizing(chart); },
       plugins: {
         legend: { labels: { color: "#cbd5e1", boxWidth: 14 } },
         tooltip: {
@@ -198,6 +224,11 @@ function initChart() {
       }
     }
   });
+}
+
+function sizeChartsForScreen() {
+  if (cashChart) { applyCashChartSizing(cashChart); cashChart.update("none"); }
+  if (irrBridgeChart) { applyBridgeSizing(irrBridgeChart); irrBridgeChart.update("none"); }
 }
 
 function numVal(id, fallback) {
@@ -333,6 +364,7 @@ function initIrrBridgeChart() {
       ctx.lineTo(chartArea.right, y);
       ctx.stroke();
       ctx.setLineDash([]);
+      if (isNarrow()) { ctx.restore(); return; }
       ctx.fillStyle = "#fca5a5";
       ctx.font = "11px sans-serif";
       ctx.textAlign = "right";
@@ -348,7 +380,7 @@ function initIrrBridgeChart() {
       const info = chart.$bridgeInfo || [];
       const ctx = chart.ctx;
       ctx.save();
-      ctx.font = "bold 11px sans-serif";
+      ctx.font = chart.$labelFont || "bold 11px sans-serif";
       ctx.textAlign = "center";
       meta.data.forEach(function(bar, idx) {
         const it = info[idx];
@@ -365,7 +397,7 @@ function initIrrBridgeChart() {
   irrBridgeChart = new Chart(canvas.getContext("2d"), {
     type: "bar",
     data: {
-      labels: ["Baseline", "+ Phased RFS", "+ Earlier RFS", "+ Pre-leased", "Upside case", "12-mo grid delay"],
+      labels: ["Baseline", "+ Phased RFS", "+ Earlier RFS", "+ Pre-leased", "Upside case", "Grid delay"],
       datasets: [{ label: "Levered IRR", data: [], backgroundColor: [], borderRadius: 4, borderSkipped: false, maxBarThickness: 64 }]
     },
     plugins: [hurdlePlugin, labelPlugin],
@@ -373,6 +405,7 @@ function initIrrBridgeChart() {
       responsive: true,
       maintainAspectRatio: false,
       layout: { padding: { top: 18 } },
+      onResize: function(chart) { applyBridgeSizing(chart); },
       plugins: {
         legend: { display: false },
         tooltip: {
@@ -466,6 +499,12 @@ function updateIrrBridge(p) {
   irrBridgeChart.update("none");
 
   const uplift = isFinite(base.irr) && isFinite(upside.irr) ? " (" + bps(upside.irr - base.irr) + ")" : "";
+  setText("msIrrBase", isFinite(base.irr) ? base.irr.toFixed(1) + "%" : "N/A");
+  const msBase = byId("msIrrBase");
+  if (msBase) msBase.className = isFinite(base.irr) && base.irr >= 16 ? "pos" : "neg";
+  setText("msIrrUpside", isFinite(upside.irr) ? upside.irr.toFixed(1) + "%" : "N/A");
+  const msUp = byId("msIrrUpside");
+  if (msUp) msUp.className = isFinite(upside.irr) && upside.irr >= 16 ? "pos" : "neg";
   setText("irrBridgeNote", "16% hurdle · Baseline " + pct(base.irr) + " → Upside " + pct(upside.irr) + uplift);
 }
 
@@ -565,6 +604,8 @@ function update() {
 
   setText("headerSummary", halls + " Halls · " + totalMw.toFixed(1) + " MW · " + fmtCurM(totalCapex) + " Capex");
   setText("kpiCapex", fmtCurM(totalCapex));
+  setText("msCapex", fmtCurM(totalCapex, 0));
+  setText("msWeeks", totalWeeks + " wks");
   setText("kpiYoc", "Yield on Cost: " + yocPct.toFixed(2) + "%");
   setText("kpiWeeks", totalWeeks + " wks");
   setText("kpiYears", buildYears.toFixed(2) + " yrs total phases");
@@ -771,6 +812,7 @@ function bindControls() {
 document.addEventListener("DOMContentLoaded", function() {
   initChart();
   initIrrBridgeChart();
+  sizeChartsForScreen();
   bindControls();
   update();
 });
