@@ -213,13 +213,13 @@ function initChart() {
         }
       },
       scales: {
-        x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.12)" } },
+        x: { ticks: { color: "#c3cedd" }, grid: { color: "rgba(255,255,255,0.10)" } },
         y: {
           ticks: {
-            color: "#94a3b8",
+            color: "#c3cedd",
             callback: function(v) { const c = getActiveCurrency(); return c.symbol + Number(v).toLocaleString(c.locale, { maximumFractionDigits: 0 }) + c.unitLabel; }
           },
-          grid: { color: "rgba(148,163,184,0.12)" }
+          grid: { color: "rgba(255,255,255,0.10)" }
         }
       }
     }
@@ -418,10 +418,10 @@ function initIrrBridgeChart() {
         }
       },
       scales: {
-        x: { ticks: { color: "#94a3b8" }, grid: { display: false } },
+        x: { ticks: { color: "#c3cedd" }, grid: { display: false } },
         y: {
-          ticks: { color: "#94a3b8", callback: function(v) { return v + "%"; } },
-          grid: { color: "rgba(148,163,184,0.12)" }
+          ticks: { color: "#c3cedd", callback: function(v) { return v + "%"; } },
+          grid: { color: "rgba(255,255,255,0.10)" }
         }
       }
     }
@@ -809,10 +809,50 @@ function bindControls() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Animated Vanta waves behind the glass panels. Falls back to the plain navy
+// background if three.js/Vanta failed to load or WebGL is unavailable, and
+// holds the waves still when the user has asked for reduced motion.
+// ---------------------------------------------------------------------------
+let wavesEffect = null;
+function startWaves() {
+  const el = byId("vanta-bg");
+  if (!el || !window.VANTA || !window.VANTA.WAVES || !window.THREE) return;
+  const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  const still = !!(mq && mq.matches);
+  if (wavesEffect) { wavesEffect.destroy(); wavesEffect = null; }
+  try {
+    wavesEffect = window.VANTA.WAVES({
+      el: el,
+      THREE: window.THREE,
+      mouseControls: !still,
+      touchControls: !still,
+      gyroControls: false,
+      minHeight: 200.0,
+      minWidth: 200.0,
+      scale: 1.0,
+      scaleMobile: 1.0,
+      color: 0x022539,
+      waveHeight: 28.0,
+      waveSpeed: still ? 0 : 0.2,
+      zoom: 0.85
+    });
+  } catch (e) {
+    wavesEffect = null; // no WebGL: keep the solid background
+  }
+  if (mq && !startWaves.listening) {
+    startWaves.listening = true;
+    const restart = function() { startWaves(); };
+    if (mq.addEventListener) mq.addEventListener("change", restart);
+    else if (mq.addListener) mq.addListener(restart);
+  }
+}
+
 document.addEventListener("DOMContentLoaded", function() {
   initChart();
   initIrrBridgeChart();
   sizeChartsForScreen();
+  startWaves();
   bindControls();
   update();
 });

@@ -4,22 +4,28 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Data Centre IRR & Cash Flow Explorer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/vanta@0.5.24/dist/vanta.waves.min.js"></script>
   <style>
     :root {
-      --bg: #0f172a;
-      --panel: #1e293b;
-      --panel-alt: #273549;
-      --border: #334155;
+      --bg: #022539;
+      --panel: rgba(255, 255, 255, 0.09);
+      --panel-alt: rgba(255, 255, 255, 0.06);
+      --border: rgba(255, 255, 255, 0.16);
       --text: #f8fafc;
-      --muted: #94a3b8;
+      --muted: #c3cedd;
+      --glass-blur: 22px;
       --accent: #38bdf8;
       --green: #34d399;
       --red: #f87171;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
       line-height: 1.5;
@@ -184,9 +190,54 @@
       input[type="range"]::-moz-range-thumb { width: 26px; height: 26px; }
       select, .btn-reset { min-height: 40px; }
     }
+
+    /* ---- Glass theme over the Vanta waves background ---- */
+    #vanta-bg { position: fixed; inset: 0; z-index: 0; background: var(--bg); }
+    .container { position: relative; z-index: 1; }
+    h1, .kpi-value { font-family: "Space Grotesk", Inter, sans-serif; letter-spacing: -0.01em; }
+    .card, .kpi, header, .glass {
+      background: var(--panel);
+      backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+      border: 1px solid var(--border);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 40px rgba(2, 6, 23, 0.45);
+    }
+    header { border-radius: 20px; padding: 18px 24px; }
+    .card { border-radius: 20px; }
+    .kpi { border-radius: 16px; }
+    .badge { background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+    .slider-val { color: #7dd3fc; }
+    input[type="range"] { -webkit-appearance: none; appearance: none; height: 22px; background: transparent; }
+    input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.16); }
+    input[type="range"]::-moz-range-track { height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.16); }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: #f8fafc; border: 2px solid #38bdf8; box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.25); }
+    input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #f8fafc; border: 2px solid #38bdf8; }
+    input[type="range"]:disabled { opacity: 0.45; }
+    input[type="range"]:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; border-radius: 8px; }
+    #landPct::-webkit-slider-thumb, #shellPct::-webkit-slider-thumb, #ofciPct::-webkit-slider-thumb { border-color: #fbbf24; box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.25); }
+    #landPct::-moz-range-thumb, #shellPct::-moz-range-thumb, #ofciPct::-moz-range-thumb { border-color: #fbbf24; }
+    select { background: rgba(255, 255, 255, 0.08) !important; border: 1px solid rgba(255, 255, 255, 0.22) !important; border-radius: 10px !important; padding: 7px 12px !important; color: #f8fafc; font-family: inherit; }
+    select option { background: #022539; color: #f8fafc; }
+    .btn-reset { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.22); border-radius: 12px; min-height: 44px; }
+    th { background: rgba(255, 255, 255, 0.05); }
+    th, td { border-bottom-color: rgba(255, 255, 255, 0.08); }
+    @media (max-width: 1024px) {
+      .mobile-summary { background: rgba(2, 37, 57, 0.93); backdrop-filter: blur(16px) saturate(150%); -webkit-backdrop-filter: blur(16px) saturate(150%); border-bottom: 1px solid var(--border); border-radius: 0 0 16px 16px; }
+    }
+    @media (max-width: 640px) {
+      :root { --glass-blur: 12px; }  /* lighter blur on phones keeps scrolling smooth */
+      header { padding: 14px; border-radius: 16px; }
+      th:first-child, td:first-child { background: rgba(2, 37, 57, 0.92); }
+      th:first-child { background: rgba(10, 50, 72, 0.95); }
+    }
+    @media (pointer: coarse) {
+      input[type="range"] { height: 32px; }
+      input[type="range"]::-webkit-slider-thumb { width: 26px; height: 26px; margin-top: -10px; }
+    }
   </style>
 </head>
 <body>
+  <div id="vanta-bg" aria-hidden="true"></div>
   <div class="container">
     <header>
 <div style="display:flex;align-items:center;gap:8px;">
@@ -231,7 +282,7 @@
           <div class="slider-header"><span data-gbp-template="Stabilized Net Rent (£/kW/mo)">Stabilized Net Rent (£/kW/mo)</span><span class="slider-val" id="valRentPerMw" data-gbp-template="£112.50/kW/mo">£112.50/kW/mo</span></div>
           <input type="range" id="rentPerMw" min="70.00" max="180.00" step="0.2" value="112.50" />
         </div>
-        <div class="slider-group" style="margin-top:10px;padding:10px 12px;background:#273549;border:1px solid #334155;border-radius:8px;">
+        <div class="slider-group" style="margin-top:10px;padding:10px 12px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);border-radius:12px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
             <span style="font-size:0.86rem;font-weight:600;">Stabilized NOI Mode</span>
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;color:#38bdf8;cursor:pointer;">
@@ -243,7 +294,7 @@
             <div class="slider-header"><span data-gbp-template="Target Stabilized NOI (£M/yr)">Target Stabilized NOI (£M/yr)</span><span class="slider-val" id="valTargetNoi" data-gbp-template="£12.0M/yr">£12.0M/yr</span></div>
             <input type="range" id="targetNoi" min="5.0" max="250.0" step="0.5" value="12.0" />
           </div>
-          <div id="noiModeComment" style="font-size:0.76rem;color:#94a3b8;margin-top:4px;line-height:1.35;" data-gbp-template="
+          <div id="noiModeComment" style="font-size:0.76rem;color:var(--muted);margin-top:4px;line-height:1.35;" data-gbp-template="
             Auto mode: Stabilized NOI is calculated from Capacity (MW) × Rent (£/kW/mo) × 0.012.
           ">
             Auto mode: Stabilized NOI is calculated from Capacity (MW) × Rent (£/kW/mo) × 0.012.
@@ -308,12 +359,12 @@
         <div class="card">
           <h2 data-gbp-template="Cumulative Levered Equity Cash Flow (£M) — Years 0 to 6">Cumulative Levered Equity Cash Flow (£M) — Years 0 to 6</h2>
           <div class="chart-wrap"><div class="cash-chart-box"><canvas id="cashChart"></canvas></div></div>
-        <div id="irrBridgeCard" style="margin-top:18px;padding:16px;background:#1e293b;border:1px solid #334155;border-radius:12px;clear:both;">
+        <div id="irrBridgeCard" class="glass" style="margin-top:18px;padding:16px;border-radius:16px;clear:both;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px;flex-wrap:wrap;">
             <span style="font-size:0.85rem;font-weight:700;letter-spacing:0.04em;color:#e2e8f0;">LEVERED IRR UPSIDE BRIDGE</span>
-            <span id="irrBridgeNote" style="font-size:0.78rem;color:#94a3b8;">16% hurdle</span>
+            <span id="irrBridgeNote" style="font-size:0.78rem;color:var(--muted);">16% hurdle</span>
           </div>
-          <div style="font-size:0.76rem;color:#94a3b8;line-height:1.4;margin-bottom:12px;">
+          <div style="font-size:0.76rem;color:var(--muted);line-height:1.4;margin-bottom:12px;">
             Dated monthly model: capex is spent across each build phase by its budget share, NOI starts at each hall's RFS, and the asset is sold a fixed number of months after the last hall goes live. Each bar adds one lever on top of the previous one.
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:4px 18px;margin-bottom:10px;">
