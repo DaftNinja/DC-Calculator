@@ -52,10 +52,12 @@ const DEFAULTS = {
   ofciPct: 35,
   ltc: 0,
   debtRate: 0.0,
-  yocInput: 9.2,
   rfsAccelWeeks: 8,
   leaseUpMonths: 12,
-  exitAfterRfsMonths: 9
+  holdYears: 20,
+  hurdle: 8,
+  residualOn: false,
+  residualCap: 5.5
 };
 
 let phaseBudgets = {
@@ -185,17 +187,18 @@ function initChart() {
     data: {
       labels: ["Yr 0", "Yr 1", "Yr 2", "Yr 3", "Yr 4", "Yr 5", "Yr 6"],
       datasets: [
-        { label: "Baseline (On-Time)", data: [], borderColor: "#38bdf8", backgroundColor: "rgba(56,189,248,0.12)", tension: 0.25, borderWidth: 2.5 },
-        { label: "Phased Power + Staged OFCI", data: [], borderColor: "#34d399", tension: 0.25, borderWidth: 2 },
-        { label: "Phased Power (Upfront OFCI)", data: [], borderColor: "#a78bfa", tension: 0.25, borderWidth: 2 },
-        { label: "12-Mo Grid Delay (Yr 6 Exit)", data: [], borderColor: "#f87171", tension: 0.25, borderWidth: 2.5, borderDash: [6, 4] },
-        { label: "100% Pre-Leased (Exit RFS + 9 Mos)", data: [], borderColor: "#fbbf24", tension: 0.25, borderWidth: 2.5 }
+        { label: "Baseline (Single RFS)", data: [], borderColor: "#38bdf8", backgroundColor: "rgba(56,189,248,0.12)", tension: 0.25, borderWidth: 2.5 },
+        { label: "Phased RFS", data: [], borderColor: "#34d399", tension: 0.25, borderWidth: 2 },
+        { label: "Phased + Earlier RFS", data: [], borderColor: "#a78bfa", tension: 0.25, borderWidth: 2 },
+        { label: "12-Mo Grid Delay", data: [], borderColor: "#f87171", tension: 0.25, borderWidth: 2.5, borderDash: [6, 4] },
+        { label: "Upside (Phased, Earlier, Pre-Leased)", data: [], borderColor: "#fbbf24", tension: 0.25, borderWidth: 2.5 }
       ]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       interaction: { mode: "index", intersect: false },
+      elements: { point: { radius: 0, hoverRadius: 4, hitRadius: 8 } },
       onResize: function(chart) { applyCashChartSizing(chart); },
       plugins: {
         legend: { labels: { color: "#cbd5e1", boxWidth: 14 } },
@@ -236,59 +239,15 @@ function numVal(id, fallback) {
   return el ? +el.value : fallback;
 }
 
-function computeOfciHallNoi(totalNoi, hallCount, landWks, shellWks, ofciWks, horizonYears) {
-  const nHalls = Math.max(1, Math.round(hallCount));
-  const ofciStart = Math.max(0, (landWks + shellWks) / 52);
-  const ofciSpan = Math.max(0.05, ofciWks / 52);
-  const perHallNoi = totalNoi / nHalls;
-
-  // Integrate hall-by-hall NOI across [0, horizonYears]: hall k (1..nHalls) comes live at ofciStart + (k / nHalls) * ofciSpan
-  const steps = 200;
-  const dt = horizonYears / steps;
-  let totalEarned = 0;
-
-  for (let i = 0; i < steps; i++) {
-    const tMid = (i + 0.5) * dt;
-    if (tMid <= ofciStart) continue;
-    let activeHalls = 0;
-    for (let k = 1; k <= nHalls; k++) {
-      const hallRfsTime = ofciStart + (k / nHalls) * ofciSpan;
-      if (tMid >= hallRfsTime) activeHalls += 1;
-    }
-    totalEarned += activeHalls * perHallNoi * dt;
-  }
-  return totalEarned;
-}
-
-function computeFourMonthPhasedNoi(totalNoi, hallCount, landWks, shellWks, ofciWks, horizonYears) {
-  const nHalls = Math.max(1, Math.round(hallCount));
-  // First RFS occurs after Land & Power + Shell & Core; subsequent tranches step every 4 months (1/3 yr)
-  const firstRfsYears = Math.max(0, (landWks + shellWks) / 52);
-  const stepYears = 4 / 12;
-  const tranches = Math.max(1, nHalls);
-  const steps = 240;
-  const dt = horizonYears / steps;
-  let earned = 0;
-
-  for (let i = 0; i < steps; i++) {
-    const tMid = (i + 0.5) * dt;
-    if (tMid < firstRfsYears) continue;
-    const elapsedSinceFirstRfs = tMid - firstRfsYears;
-    const unlockedTranches = Math.min(tranches, 1 + Math.floor(elapsedSinceFirstRfs / stepYears));
-    const activeShare = unlockedTranches / tranches;
-    earned += totalNoi * activeShare * dt;
-  }
-  return earned;
-}
-
 // ---------------------------------------------------------------------------
-// IRR upside bridge: dated monthly model.
-// Capex is spent evenly within each phase by its budget share, debt funds the LTC share
-// of each draw and accrues interest, NOI starts hall by hall at RFS, and the asset is
-// sold a fixed number of months after the final hall's RFS. Exit value is the gross
-// exit valuation scaled by the share of capacity leased at the exit date.
+// Operate-and-hold model (DCA-Calc): monthly equity cash flows, no sale.
+// Capex is spent evenly within each phase by its budget share; debt funds the
+// LTC share of each draw and charges interest monthly during the build; from the
+// final RFS the loan amortises (level monthly payments) to zero by the end of
+// the hold. NOI starts hall by hall at RFS and runs to the end of the hold.
+// Only if switched on, a residual (book) value is counted in the last month.
 // ---------------------------------------------------------------------------
-function datedScenario(p, o) {
+function holdScenario(p, o) {
   const ofciW = Math.max(4, p.ofciW - (o.accelWeeks || 0));
   const landEnd = p.landW / 52;
   const shellStart = landEnd + (o.gridDelayWeeks || 0) / 52;
@@ -302,8 +261,6 @@ function datedScenario(p, o) {
   const n = Math.max(1, Math.round(p.halls));
   const rfs = [];
   for (let k = 1; k <= n; k++) rfs.push(o.phased ? shellEnd + (k / n) * (ofciW / 52) : ofciEnd);
-  const finalRfs = ofciEnd;
-  const exitT = finalRfs + o.exitAfterMonths / 12;
   const rampYrs = o.preLeased ? 0 : Math.max(0, o.leaseUpMonths) / 12;
 
   function leasedShare(t) {
@@ -316,10 +273,16 @@ function datedScenario(p, o) {
     return sum / n;
   }
 
-  const steps = Math.max(1, Math.ceil(exitT * 12));
-  const dt = exitT / steps;
-  let drawn = 0;
+  const years = Math.max(1, Math.round(p.holdYears));
+  const steps = years * 12;
+  const dt = 1 / 12;
+  const annual = new Array(years).fill(0);
   const flows = [];
+  let drawn = 0;
+  let payment = null;
+  const mRate = p.debtRate / 12;
+  let cum = 0;
+  let payback = null;
   for (let i = 0; i < steps; i++) {
     const t0 = i * dt;
     const t1 = t0 + dt;
@@ -333,14 +296,32 @@ function datedScenario(p, o) {
       const ov = Math.max(0, Math.min(t1, ph.e) - Math.max(t0, ph.s));
       spend += ph.capex * (ov / len);
     });
-    const interest = drawn * p.debtRate * dt;
+    let debtService = drawn * mRate;               // interest only while building
+    if (t0 >= ofciEnd - 1e-9 && drawn > 1e-9) {
+      if (payment === null) {
+        const left = steps - i;
+        payment = mRate > 0 ? (drawn * mRate) / (1 - Math.pow(1 + mRate, -left)) : drawn / left;
+      }
+      const principal = Math.min(drawn, payment - drawn * mRate);
+      debtService = drawn * mRate + principal;
+      drawn -= principal;
+    }
     drawn += spend * p.ltc;
     const noi = p.stabNoi * leasedShare((t0 + t1) / 2) * dt;
-    let cf = -spend * (1 - p.ltc) - interest + noi;
-    if (i === steps - 1) cf += p.grossExit * leasedShare(exitT) - drawn;
+    let cf = -spend * (1 - p.ltc) - debtService + noi;
+    if (i === steps - 1) {
+      const residual = p.residualOn && p.residualCap > 0 ? (p.stabNoi * leasedShare(t1)) / p.residualCap : 0;
+      cf += residual - drawn;                     // any balance left (hold ends during build) is cleared
+      drawn = 0;
+    }
     flows.push([t1, cf]);
+    annual[Math.floor(i / 12)] += cf;
+    const prev = cum;
+    cum += cf;
+    if (cum >= 0 && prev < 0) payback = t1;     // last time cumulative cash turns positive
+    if (cum < 0) payback = null;
   }
-  return { irr: computeTimedIRR(flows) * 100, exitT: exitT, finalRfs: finalRfs };
+  return { irr: computeTimedIRR(flows) * 100, annual: annual, payback: payback, finalRfs: ofciEnd };
 }
 
 function initIrrBridgeChart() {
@@ -353,7 +334,8 @@ function initIrrBridgeChart() {
     afterDatasetsDraw(chart) {
       const { ctx, chartArea, scales } = chart;
       if (!chartArea || !scales.y) return;
-      const y = scales.y.getPixelForValue(16);
+      const hurdle = isFinite(chart.$hurdle) ? chart.$hurdle : 8;
+      const y = scales.y.getPixelForValue(hurdle);
       if (!isFinite(y) || y < chartArea.top || y > chartArea.bottom) return;
       ctx.save();
       ctx.setLineDash([5, 5]);
@@ -368,7 +350,7 @@ function initIrrBridgeChart() {
       ctx.fillStyle = "#fca5a5";
       ctx.font = "11px sans-serif";
       ctx.textAlign = "right";
-      ctx.fillText("16% hurdle", chartArea.right - 4, y - 5);
+      ctx.fillText(hurdle.toFixed(1) + "% hurdle", chartArea.right - 4, y - 5);
       ctx.restore();
     }
   };
@@ -398,7 +380,7 @@ function initIrrBridgeChart() {
     type: "bar",
     data: {
       labels: ["Baseline", "+ Phased RFS", "+ Earlier RFS", "+ Pre-leased", "Upside case", "Grid delay"],
-      datasets: [{ label: "Levered IRR", data: [], backgroundColor: [], borderRadius: 4, borderSkipped: false, maxBarThickness: 64 }]
+      datasets: [{ label: "Hold IRR", data: [], backgroundColor: [], borderRadius: 4, borderSkipped: false, maxBarThickness: 64 }]
     },
     plugins: [hurdlePlugin, labelPlugin],
     options: {
@@ -428,29 +410,16 @@ function initIrrBridgeChart() {
   });
 }
 
-function updateIrrBridge(p) {
-  const accel = numVal("rfsAccelWeeks", DEFAULTS.rfsAccelWeeks);
-  const leaseUp = numVal("leaseUpMonths", DEFAULTS.leaseUpMonths);
-  const exitAfter = numVal("exitAfterRfsMonths", DEFAULTS.exitAfterRfsMonths);
-  const savedWeeks = Math.min(accel, Math.max(0, p.ofciW - 4));
-  setText("valRfsAccel", savedWeeks + " wks" + (savedWeeks < accel ? " (max)" : ""));
-  setText("valLeaseUp", leaseUp + " mos");
-  setText("valExitAfterRfs", exitAfter + " mos");
-
-  const common = { leaseUpMonths: leaseUp, exitAfterMonths: exitAfter };
-  const base = datedScenario(p, Object.assign({}, common, { phased: false, accelWeeks: 0, preLeased: false }));
-  const phased = datedScenario(p, Object.assign({}, common, { phased: true, accelWeeks: 0, preLeased: false }));
-  const early = datedScenario(p, Object.assign({}, common, { phased: true, accelWeeks: accel, preLeased: false }));
-  const upside = datedScenario(p, Object.assign({}, common, { phased: true, accelWeeks: accel, preLeased: true }));
-  const delay = datedScenario(p, Object.assign({}, common, { phased: false, accelWeeks: 0, preLeased: false, gridDelayWeeks: 52 }));
-
+function updateIrrBridge(r) {
+  const base = r.base, phased = r.phased, early = r.early, upside = r.upside, delay = r.delay;
+  const hurdle = r.hurdle;
   if (!irrBridgeChart) initIrrBridgeChart();
   if (!irrBridgeChart) return;
 
   function fin(v) { return isFinite(v) ? v : null; }
   function pct(v) { return isFinite(v) ? v.toFixed(1) + "%" : "N/A"; }
   function bps(d) { return (d >= 0 ? "+" : "") + Math.round(d * 100).toLocaleString("en-GB") + " bps"; }
-  function exitYrs(r) { return " · exit ~" + r.exitT.toFixed(2) + " yrs"; }
+  function payback(res) { return res.payback === null ? " · no payback within hold" : " · payback yr " + res.payback.toFixed(1); }
 
   const steps = [base.irr, phased.irr, early.irr, upside.irr];
   const data = [];
@@ -459,11 +428,11 @@ function updateIrrBridge(p) {
 
   data.push(fin(base.irr) === null ? null : [Math.min(0, base.irr), base.irr]);
   colors.push("#38bdf8");
-  info.push({ text: pct(base.irr), color: "#e2e8f0", tooltip: "Single RFS at end of OFCI, " + leaseUp + "-mo lease-up: " + pct(base.irr) + exitYrs(base) });
+  info.push({ text: pct(base.irr), color: "#e2e8f0", tooltip: "Single RFS at end of OFCI, " + r.leaseUp + "-mo lease-up: " + pct(base.irr) + payback(base) });
 
   const stepNotes = [
     "Halls go live one by one through OFCI",
-    "OFCI shortened by " + savedWeeks + " wks, pulling RFS and exit forward",
+    "OFCI shortened by " + r.savedWeeks + " wks, so income starts sooner",
     "Capacity let from RFS, no lease-up ramp"
   ];
   const stepRes = [phased, early, upside];
@@ -477,35 +446,38 @@ function updateIrrBridge(p) {
     const d = b - a;
     data.push([Math.min(a, b), Math.max(a, b)]);
     colors.push(d >= 0 ? "rgba(52,211,153,0.75)" : "rgba(248,113,113,0.75)");
-    info.push({ text: bps(d), color: d >= 0 ? "#6ee7b7" : "#fca5a5", tooltip: stepNotes[k - 1] + ": " + bps(d) + " → " + pct(b) + exitYrs(stepRes[k - 1]) });
+    info.push({ text: bps(d), color: d >= 0 ? "#6ee7b7" : "#fca5a5", tooltip: stepNotes[k - 1] + ": " + bps(d) + " → " + pct(b) + payback(stepRes[k - 1]) });
   }
 
   data.push(fin(upside.irr) === null ? null : [Math.min(0, upside.irr), upside.irr]);
   colors.push("#34d399");
-  info.push({ text: pct(upside.irr), color: "#6ee7b7", tooltip: "Upside case (all levers): " + pct(upside.irr) + exitYrs(upside) });
+  info.push({ text: pct(upside.irr), color: "#6ee7b7", tooltip: "Upside case (all levers): " + pct(upside.irr) + payback(upside) });
 
   data.push(fin(delay.irr) === null ? null : [Math.min(0, delay.irr), delay.irr]);
   colors.push("rgba(248,113,113,0.8)");
-  info.push({ text: pct(delay.irr), color: "#fca5a5", tooltip: "Baseline with 12-month grid delay before Shell & Core: " + pct(delay.irr) + exitYrs(delay) });
+  info.push({ text: pct(delay.irr), color: "#fca5a5", tooltip: "Baseline with 12-month grid delay before Shell & Core: " + pct(delay.irr) + payback(delay) });
 
   irrBridgeChart.data.datasets[0].data = data;
   irrBridgeChart.data.datasets[0].backgroundColor = colors;
   irrBridgeChart.$bridgeInfo = info;
+  irrBridgeChart.$hurdle = hurdle;
   const vals = [base.irr, phased.irr, early.irr, upside.irr, delay.irr].filter(isFinite);
-  const hi = vals.length ? Math.max.apply(null, vals.concat([16])) : 20;
+  const hi = vals.length ? Math.max.apply(null, vals.concat([hurdle])) : hurdle + 4;
   const lo = vals.length ? Math.min.apply(null, vals.concat([0])) : 0;
-  irrBridgeChart.options.scales.y.max = Math.ceil((hi + 4) / 5) * 5;
-  irrBridgeChart.options.scales.y.min = Math.floor(lo / 5) * 5;
+  const stepSize = hi > 20 ? 5 : 2;
+  irrBridgeChart.options.scales.y.max = Math.ceil((hi + stepSize) / stepSize) * stepSize;
+  irrBridgeChart.options.scales.y.min = Math.floor(lo / stepSize) * stepSize;
   irrBridgeChart.update("none");
 
-  const uplift = isFinite(base.irr) && isFinite(upside.irr) ? " (" + bps(upside.irr - base.irr) + ")" : "";
-  setText("msIrrBase", isFinite(base.irr) ? base.irr.toFixed(1) + "%" : "N/A");
+  setText("msIrrBase", pct(base.irr));
   const msBase = byId("msIrrBase");
-  if (msBase) msBase.className = isFinite(base.irr) && base.irr >= 16 ? "pos" : "neg";
-  setText("msIrrUpside", isFinite(upside.irr) ? upside.irr.toFixed(1) + "%" : "N/A");
+  if (msBase) msBase.className = isFinite(base.irr) && base.irr >= hurdle ? "pos" : "neg";
+  setText("msIrrUpside", pct(upside.irr));
   const msUp = byId("msIrrUpside");
-  if (msUp) msUp.className = isFinite(upside.irr) && upside.irr >= 16 ? "pos" : "neg";
-  setText("irrBridgeNote", "16% hurdle · Baseline " + pct(base.irr) + " → Upside " + pct(upside.irr) + uplift);
+  if (msUp) msUp.className = isFinite(upside.irr) && upside.irr >= hurdle ? "pos" : "neg";
+
+  const uplift = isFinite(base.irr) && isFinite(upside.irr) ? " (" + bps(upside.irr - base.irr) + ")" : "";
+  setText("irrBridgeNote", hurdle.toFixed(1) + "% hurdle · " + r.holdYears + "-yr hold · Baseline " + pct(base.irr) + " → Upside " + pct(upside.irr) + uplift);
 }
 
 function update() {
@@ -523,7 +495,6 @@ function update() {
   const costPerMw = numVal("costPerMw", DEFAULTS.costPerMw);
   const ltcPct = numVal("ltc", DEFAULTS.ltc);
   const debtRatePct = numVal("debtRate", DEFAULTS.debtRate);
-  const yocPct = numVal("yocInput", DEFAULTS.yocInput);
 
   const landWeeks = numVal("landWeeks", DEFAULTS.landWeeks);
   const shellWeeks = numVal("shellWeeks", DEFAULTS.shellWeeks);
@@ -538,8 +509,6 @@ function update() {
   const totalDebt = totalCapex * (ltcPct / 100);
   const totalEquity = totalCapex - totalDebt;
   const debtRate = debtRatePct / 100;
-  const yocRatio = yocPct / 100;
-  const exitCap = 0.055;
 
   // Stabilized NOI can either be derived from Capacity x Rent (Auto) or locked to a target £M/yr
   // (when locked, implied Net Rent per kW/mo is back-solved so MW, Rent, and NOI stay consistent).
@@ -580,8 +549,8 @@ function update() {
 
   setText("valGrdMw", grdMw.toFixed(1) + " MW");
   setText("labelHalls", "GRD Data Halls (" + grdMw.toFixed(1) + " MW each)");
-  setText("pageTitle", grdMw.toFixed(1) + " MW GRD Data Centre IRR & Cash Flow Explorer");
-  setText("pageSubtitle", "Modular Data Hall Scaling (" + grdMw.toFixed(1) + " MW GRD), Phase Durations (Weeks), Leverage & Yield on Cost");
+  setText("pageTitle", grdMw.toFixed(1) + " MW GRD Data Centre · Operate & Hold IRR Explorer");
+  setText("pageSubtitle", "Build, lease up and keep operating " + grdMw.toFixed(1) + " MW GRD halls. No sale: returns come from operating cash over the hold.");
   setText("valHalls", halls + " halls (" + totalMw.toFixed(1) + " MW)");
   setText("valCostPerMw", fmtCurUnit(costPerMw, 2, "M/MW"));
   setText("valRentPerMw", fmtCurUnit(rentPerMw, 2, "/kW/mo"));
@@ -595,130 +564,112 @@ function update() {
 
   setText("valLtc", ltcPct + "%");
   setText("valDebtRate", debtRatePct.toFixed(2) + "%");
-  setText("valYoc", yocPct.toFixed(2) + "%");
 
   const totalWeeks = landWeeks + shellWeeks + ofciWeeks;
   const buildYears = totalWeeks / 52;
-  const grossExit = (totalCapex * yocRatio) / exitCap;
-  const netExit = grossExit - totalDebt;
+
+  // Hold settings
+  const holdYears = numVal("holdYears", DEFAULTS.holdYears);
+  const hurdle = numVal("hurdle", DEFAULTS.hurdle);
+  const residualEl = byId("residualOn");
+  const residualOn = !!(residualEl && residualEl.checked);
+  const residualCapPct = numVal("residualCap", DEFAULTS.residualCap);
+  const residualWrap = byId("residualWrap");
+  if (residualWrap) residualWrap.style.display = residualOn ? "block" : "none";
+  setText("valHoldYears", holdYears + " yrs");
+  setText("valHurdle", hurdle.toFixed(1) + "%");
+  setText("valResidualCap", residualCapPct.toFixed(2) + "%");
+  setText("residualNote", residualOn
+    ? "On: at the end of the hold the facility is valued at stabilised NOI ÷ cap rate. This is a book value, not a sale."
+    : "Off: the facility is worth nothing at the end of the hold. Any debt is paid down from rent between final RFS and the end of the hold.");
+
+  // Bridge levers
+  const accel = numVal("rfsAccelWeeks", DEFAULTS.rfsAccelWeeks);
+  const leaseUp = numVal("leaseUpMonths", DEFAULTS.leaseUpMonths);
+  const savedWeeks = Math.min(accel, Math.max(0, ofciWeeks - 4));
+  setText("valRfsAccel", savedWeeks + " wks" + (savedWeeks < accel ? " (max)" : ""));
+  setText("valLeaseUp", leaseUp + " mos");
+
+  const p = {
+    totalCapex: totalCapex, ltc: ltcPct / 100, debtRate: debtRate,
+    landW: landWeeks, shellW: shellWeeks, ofciW: ofciWeeks,
+    landR: landRatio, shellR: shellRatio, ofciR: ofciRatio,
+    halls: halls, stabNoi: stabilizedNoi,
+    holdYears: holdYears, residualOn: residualOn, residualCap: residualCapPct / 100
+  };
+  const lu = { leaseUpMonths: leaseUp };
+  const base = holdScenario(p, Object.assign({}, lu, { phased: false, accelWeeks: 0, preLeased: false }));
+  const phased = holdScenario(p, Object.assign({}, lu, { phased: true, accelWeeks: 0, preLeased: false }));
+  const early = holdScenario(p, Object.assign({}, lu, { phased: true, accelWeeks: accel, preLeased: false }));
+  const upside = holdScenario(p, Object.assign({}, lu, { phased: true, accelWeeks: accel, preLeased: true }));
+  const delay = holdScenario(p, Object.assign({}, lu, { phased: false, accelWeeks: 0, preLeased: false, gridDelayWeeks: 52 }));
+
+  function pct(v) { return isFinite(v) ? v.toFixed(1) + "%" : "N/A"; }
+  const yieldOnCost = totalCapex > 0 ? (stabilizedNoi / totalCapex) * 100 : NaN;
 
   setText("headerSummary", halls + " Halls · " + totalMw.toFixed(1) + " MW · " + fmtCurM(totalCapex) + " Capex");
   setText("kpiCapex", fmtCurM(totalCapex));
   setText("msCapex", fmtCurM(totalCapex, 0));
   setText("msWeeks", totalWeeks + " wks");
-  setText("kpiYoc", "Yield on Cost: " + yocPct.toFixed(2) + "%");
+  setText("kpiYoc", "Yield on cost: " + (isFinite(yieldOnCost) ? yieldOnCost.toFixed(2) + "%" : "N/A"));
   setText("kpiWeeks", totalWeeks + " wks");
   setText("kpiYears", buildYears.toFixed(2) + " yrs total phases");
-  setText("kpiExit", fmtCurM(grossExit));
-  setText("kpiNoi", "Stabilized NOI: " + fmtCurM(stabilizedNoi, 1) + "/yr (" + (isNoiLocked ? "Locked" : "Auto") + ")");
+  setText("kpiExit", fmtCurM(stabilizedNoi, 1) + "/yr");
+  setText("kpiNoi", (isNoiLocked ? "Locked target" : "Auto: capacity × rent") + " · " + fmtCurUnit(rentPerMw, 2, "/kW/mo"));
 
-  const capexYr0 = totalEquity * 0.5;
-  const capexYr1 = totalEquity * 0.5;
-  const annualInterest = totalDebt * debtRate;
-  const annualLeveredCash = stabilizedNoi - annualInterest;
-
-  const cfBase = [
-    -capexYr0,
-    -capexYr1,
-    stabilizedNoi * 0.35 - annualInterest,
-    stabilizedNoi * 0.75 - annualInterest,
-    annualLeveredCash,
-    annualLeveredCash + netExit,
-    0
-  ];
-
-  const stagedFactor = 0.96 + 0.08 * (landRatio + shellRatio);
-  const cfPhasedStaged = [
-    -capexYr0 * (0.85 + 0.15 * landRatio),
-    -capexYr1 * (0.90 + 0.10 * shellRatio),
-    stabilizedNoi * 0.45 * stagedFactor - annualInterest,
-    stabilizedNoi * 0.85 * stagedFactor - annualInterest,
-    annualLeveredCash * 1.03,
-    annualLeveredCash * 1.03 + netExit * 1.02,
-    0
-  ];
-
-  const cfPhasedUpfront = [
-    -capexYr0 * (0.95 + 0.05 * ofciRatio),
-    -capexYr1 * (1.0 + 0.05 * ofciRatio),
-    stabilizedNoi * 0.42 - annualInterest,
-    stabilizedNoi * 0.80 - annualInterest,
-    annualLeveredCash,
-    annualLeveredCash + netExit,
-    0
-  ];
-
-  const cfDelay = [
-    -capexYr0,
-    -capexYr1,
-    -annualInterest,
-    stabilizedNoi * 0.35 - annualInterest,
-    stabilizedNoi * 0.75 - annualInterest,
-    annualLeveredCash,
-    annualLeveredCash + netExit
-  ];
-
-  // RFS occurs strictly during the OFCI phase, hall by hall (1..halls),
-  // followed by a 9-month (0.75 yr) post-final-RFS operating window prior to exit.
-  const finalRfsYears = Math.max(0.25, totalWeeks / 52);
-  const exitYears = finalRfsYears + 0.75;
-  const ofciRampNoi = computeOfciHallNoi(stabilizedNoi, halls, landWeeks, shellWeeks, ofciWeeks, finalRfsYears);
-  const postRfs9mNoi = stabilizedNoi * 0.75;
-  const preLeasedNoi = ofciRampNoi + postRfs9mNoi;
-  const preLeasedInterest = totalDebt * debtRate * (finalRfsYears + 0.75);
-  const preLeasedNetProceeds = preLeasedNoi - preLeasedInterest + netExit;
-  const irrPreLeased = computeTimedIRR([
-    [0, cfBase[0]],
-    [1, cfBase[1]],
-    [exitYears, preLeasedNetProceeds]
-  ]) * 100;
-
-  const exitBucket = Math.max(2, Math.min(6, Math.round(exitYears)));
-  const cfPreLeased = [cfBase[0], cfBase[1], 0, 0, 0, 0, 0];
-  cfPreLeased[exitBucket] = preLeasedNetProceeds;
-
-  const irrBase = computeTimedIRR(cfBase.slice(0, 6).map(function(v, idx) { return [idx, v]; })) * 100;
-  const irrStaged = computeTimedIRR(cfPhasedStaged.slice(0, 6).map(function(v, idx) { return [idx, v]; })) * 100;
-  const irrUpfront = computeTimedIRR(cfPhasedUpfront.slice(0, 6).map(function(v, idx) { return [idx, v]; })) * 100;
-  const irrDelay = computeTimedIRR(cfDelay.map(function(v, idx) { return [idx, v]; })) * 100;
-
-  setText("kpiIrrPreLeased", isFinite(irrPreLeased) ? irrPreLeased.toFixed(1) + "%" : "N/A");
-  setText("kpiExitTiming", "OFCI RFS (" + halls + " halls) + 9m · ~" + exitYears.toFixed(2) + " yrs");
-  setText("kpiIrrBase", isFinite(irrBase) ? irrBase.toFixed(1) + "%" : "N/A");
-  setText("kpiIrrPhased", isFinite(irrStaged) ? "Staged OFCI IRR: " + irrStaged.toFixed(1) + "%" : "Staged OFCI IRR: N/A");
-  setText("kpiIrrDelay", isFinite(irrDelay) ? irrDelay.toFixed(1) + "%" : "N/A");
-  const dragBps = isFinite(irrBase) && isFinite(irrDelay) ? Math.round((irrDelay - irrBase) * 100) : 0;
-  setText("kpiIrrSpread", "Delay Drag: " + (dragBps >= 0 ? "+" : "") + dragBps + " bps");
+  setText("kpiIrrPreLeased", base.payback === null ? "Not in hold" : "Yr " + base.payback.toFixed(1));
+  setText("kpiExitTiming", "Baseline: cumulative equity cash back to zero");
+  setText("kpiIrrBaseLabel", "Baseline Hold IRR (" + holdYears + " yrs)");
+  setText("kpiIrrBase", pct(base.irr));
+  const kBase = byId("kpiIrrBase");
+  if (kBase) kBase.className = "kpi-value " + (isFinite(base.irr) && base.irr >= hurdle ? "pos" : "neg");
+  setText("kpiIrrPhased", "Upside case: " + pct(upside.irr));
+  setText("kpiIrrDelay", pct(delay.irr));
+  const dragBps = isFinite(base.irr) && isFinite(delay.irr) ? Math.round((delay.irr - base.irr) * 100) : 0;
+  setText("kpiIrrSpread", "Delay drag: " + (dragBps >= 0 ? "+" : "") + dragBps + " bps");
 
   updateIrrBridge({
-    totalCapex: totalCapex, ltc: ltcPct / 100, debtRate: debtRate,
-    landW: landWeeks, shellW: shellWeeks, ofciW: ofciWeeks,
-    landR: landRatio, shellR: shellRatio, ofciR: ofciRatio,
-    halls: halls, stabNoi: stabilizedNoi, grossExit: grossExit
+    base: base, phased: phased, early: early, upside: upside, delay: delay,
+    hurdle: hurdle, holdYears: holdYears, leaseUp: leaseUp, savedWeeks: savedWeeks
   });
 
+  setText("cashChartTitle", "Cumulative Levered Equity Cash Flow (" + activeCur.symbol + "M), " + holdYears + "-year hold");
   if (cashChart && cashChart.data && Array.isArray(cashChart.data.datasets)) {
-    const ds = cashChart.data.datasets;
-    if (ds[0]) ds[0].data = cumulative(cfBase).map(function(x) { return x === null ? null : +fxVal(x).toFixed(2); });
-    if (ds[1]) ds[1].data = cumulative(cfPhasedStaged).map(function(x) { return x === null ? null : +fxVal(x).toFixed(2); });
-    if (ds[2]) ds[2].data = cumulative(cfPhasedUpfront).map(function(x) { return x === null ? null : +fxVal(x).toFixed(2); });
-    if (ds[3]) ds[3].data = cumulative(cfDelay).map(function(x) { return x === null ? null : +fxVal(x).toFixed(2); });
-    if (ds[4]) ds[4].data = cumulative(cfPreLeased).map(function(x) { return x === null ? null : +fxVal(x).toFixed(2); });
+    cashChart.data.labels = base.annual.map(function(_, i) { return "Yr " + i; });
+    const series = [base, phased, early, delay, upside];
+    cashChart.data.datasets.forEach(function(d, i) {
+      if (!series[i]) return;
+      d.data = cumulative(series[i].annual).map(function(x) { return +fxVal(x).toFixed(2); });
+    });
     cashChart.update("none");
   }
 
-  const tbody = byId("ledgerBody") || document.querySelector("#ledgerTable tbody") || document.querySelector("table tbody");
+  // Ledger: first six years individually, the rest of the hold summed, then the total
+  const shown = Math.min(6, holdYears);
+  const head = byId("ledgerHead");
+  if (head) {
+    let cols = "<th>Scenario</th>";
+    for (let i = 0; i < shown; i++) cols += "<th>Yr " + i + "</th>";
+    if (holdYears > shown) cols += "<th>Yr " + shown + "–" + (holdYears - 1) + "</th>";
+    cols += "<th>Total</th><th>Hold IRR</th>";
+    head.innerHTML = cols;
+  }
+
+  const tbody = byId("ledgerBody");
   if (tbody) {
     const rows = [
-      { name: "Baseline (On-Time, Yr 5 Exit)", cf: cfBase, irr: irrBase },
-      { name: "Phased Power + Staged OFCI", cf: cfPhasedStaged, irr: irrStaged },
-      { name: "Phased Power (Upfront OFCI)", cf: cfPhasedUpfront, irr: irrUpfront },
-      { name: "12-Mo Grid Delay (Yr 6 Exit)", cf: cfDelay, irr: irrDelay },
-      { name: "100% Pre-Leased · Exit RFS + 9 Mos", cf: cfPreLeased, irr: irrPreLeased }
+      { name: "Baseline (single RFS)", res: base },
+      { name: "Phased RFS", res: phased },
+      { name: "Phased + earlier RFS", res: early },
+      { name: "Upside (+ pre-leased)", res: upside },
+      { name: "12-mo grid delay", res: delay }
     ];
-
     tbody.innerHTML = rows.map(function(r) {
-      const cells = r.cf.map(function(v) {
+      const a = r.res.annual;
+      const vals = a.slice(0, shown);
+      if (a.length > shown) vals.push(a.slice(shown).reduce(function(x, y) { return x + y; }, 0));
+      vals.push(a.reduce(function(x, y) { return x + y; }, 0));
+      const cells = vals.map(function(v) {
         let color = "#94a3b8";
         let bg = "transparent";
         if (v < -0.05) {
@@ -730,25 +681,24 @@ function update() {
         }
         return '<td style="color:' + color + ';background:' + bg + ';font-variant-numeric:tabular-nums;">' + fmtCurM(v) + '</td>';
       }).join("");
-      const hasIrr = isFinite(r.irr);
-      const irrText = hasIrr ? r.irr.toFixed(1) + "%" : "N/A";
+      const irr = r.res.irr;
+      const hasIrr = isFinite(irr);
       let irrColor = "#cbd5e1";
       let irrBg = "rgba(148,163,184,0.14)";
-      if (hasIrr && r.irr >= 25) {
+      if (hasIrr && irr >= hurdle) {
         irrColor = "#6ee7b7";
         irrBg = "rgba(52,211,153,0.18)";
-      } else if (hasIrr && r.irr >= 15) {
+      } else if (hasIrr && irr >= hurdle - 1) {
         irrColor = "#fde68a";
         irrBg = "rgba(251,191,36,0.18)";
-      } else if (hasIrr && r.irr < 15) {
+      } else if (hasIrr) {
         irrColor = "#fca5a5";
         irrBg = "rgba(248,113,113,0.18)";
       }
-      const irrBadge = '<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-weight:700;color:' + irrColor + ';background:' + irrBg + ';">' + irrText + '</span>';
-      return '<tr style="border-bottom:1px solid rgba(148,163,184,0.12);"><td style="color:#f1f5f9;"><strong>' + r.name + '</strong></td>' + cells + '<td>' + irrBadge + '</td></tr>';
+      const irrBadge = '<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-weight:700;color:' + irrColor + ';background:' + irrBg + ';">' + pct(irr) + '</span>';
+      return '<tr><td style="color:#f1f5f9;"><strong>' + r.name + '</strong></td>' + cells + '<td>' + irrBadge + '</td></tr>';
     }).join("");
   }
-
 }
 
 function resetDefaults() {
@@ -776,8 +726,8 @@ function bindControls() {
 
   [
     "grdMw", "halls", "costPerMw", "rentPerMw", "lockNoi", "targetNoi",
-    "landWeeks", "shellWeeks", "ofciWeeks", "ltc", "debtRate", "yocInput",
-    "rfsAccelWeeks", "leaseUpMonths", "exitAfterRfsMonths"
+    "landWeeks", "shellWeeks", "ofciWeeks", "ltc", "debtRate",
+    "rfsAccelWeeks", "leaseUpMonths", "holdYears", "hurdle", "residualOn", "residualCap"
   ].forEach(function(id) {
     const el = byId(id);
     if (!el) return;

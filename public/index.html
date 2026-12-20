@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Data Centre IRR & Cash Flow Explorer</title>
+  <title>DCA-Calc · Data Centre Operate &amp; Hold IRR Explorer</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap">
@@ -251,7 +251,7 @@
 </div>
       <div>
         <h1 id="pageTitle">4.5 MW GRD Data Centre IRR & Cash Flow Explorer</h1>
-        <div class="subtitle" id="pageSubtitle">Modular Data Hall Scaling (4.5 MW GRD), Phase Durations (Weeks), Leverage & Yield on Cost</div>
+        <div class="subtitle" id="pageSubtitle">Operate &amp; hold: build, lease up and keep running the facility. No sale.</div>
       </div>
       <div class="badge" id="headerSummary" data-gbp-template="7 Halls · 31.5 MW · £462.1M Capex">7 Halls · 31.5 MW · £462.1M Capex</div>
     </header>
@@ -329,7 +329,7 @@
         </div>
 
         <div class="divider"></div>
-        <h2>3. Capital Stack & Exit</h2>
+        <h2>3. Capital Stack & Hold</h2>
         <div class="slider-group">
           <div class="slider-header"><span>Debt Leverage (% LTC)</span><span class="slider-val" id="valLtc">0%</span></div>
           <input type="range" id="ltc" min="0" max="75" step="5" value="0" />
@@ -339,33 +339,48 @@
           <input type="range" id="debtRate" min="0.00" max="9.50" step="0.25" value="0.00" />
         </div>
         <div class="slider-group">
-          <div class="slider-header"><span>Yield on Cost (%)</span><span class="slider-val" id="valYoc">9.20%</span></div>
-          <input type="range" id="yocInput" min="4.00" max="16.00" step="0.1" value="9.20" />
+          <div class="slider-header"><span>Hold Period (years from start of build)</span><span class="slider-val" id="valHoldYears">20 yrs</span></div>
+          <input type="range" id="holdYears" min="10" max="30" step="1" value="20" />
+        </div>
+        <div class="slider-group">
+          <div class="slider-header"><span>Hurdle IRR</span><span class="slider-val" id="valHurdle">8.0%</span></div>
+          <input type="range" id="hurdle" min="4" max="16" step="0.5" value="8" />
+        </div>
+        <div class="slider-group" style="margin-top:10px;padding:10px 12px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);border-radius:12px;">
+          <label style="display:flex;align-items:center;gap:8px;font-size:0.86rem;font-weight:600;cursor:pointer;">
+            <input type="checkbox" id="residualOn" />
+            <span>Count residual value at end of hold</span>
+          </label>
+          <div id="residualWrap" style="display:none;margin-top:10px;">
+            <div class="slider-header"><span>Residual cap rate</span><span class="slider-val" id="valResidualCap">5.50%</span></div>
+            <input type="range" id="residualCap" min="4.00" max="9.00" step="0.25" value="5.50" />
+          </div>
+          <div id="residualNote" style="font-size:0.76rem;color:var(--muted);margin-top:6px;line-height:1.35;">Off: the facility is worth nothing at the end of the hold. Any debt is paid down from rent between final RFS and the end of the hold.</div>
         </div>
 
-        <button class="btn-reset" id="resetBtn" data-gbp-template="Reset to 31.5 MW / £462M Baseline">Reset to 31.5 MW / £462M Baseline</button>
+        <button class="btn-reset" id="resetBtn" >Reset to defaults</button>
       </div>
 
       <div>
         <div class="kpi-grid">
           <div class="kpi"><div class="kpi-label">Total Build Capex</div><div class="kpi-value" id="kpiCapex" data-gbp-template="£462.1M">£462.1M</div><div class="kpi-sub" id="kpiYoc">Yield on Cost: 9.20%</div></div>
           <div class="kpi"><div class="kpi-label">Total Build Schedule</div><div class="kpi-value" id="kpiWeeks">104 wks</div><div class="kpi-sub" id="kpiYears">2.00 yrs total phases</div></div>
-          <div class="kpi"><div class="kpi-label">Gross Exit Valuation</div><div class="kpi-value" id="kpiExit" data-gbp-template="£773.2M">£773.2M</div><div class="kpi-sub" id="kpiNoi" data-gbp-template="Stabilized NOI: £12.0M/yr (Auto)">Stabilized NOI: £12.0M/yr (Auto)</div></div>
-          <div class="kpi"><div class="kpi-label">100% Pre-Leased (RFS+9m)</div><div class="kpi-value pos" id="kpiIrrPreLeased">57.6%</div><div class="kpi-sub" id="kpiExitTiming">Exit ~2.75 yrs</div></div>
-        <div class="kpi"><div class="kpi-label">Baseline Levered IRR</div><div class="kpi-value pos" id="kpiIrrBase">25.1%</div><div class="kpi-sub" id="kpiIrrPhased">Staged OFCI IRR: 26.6%</div></div>
-          <div class="kpi"><div class="kpi-label">12-Mo Grid Delay IRR</div><div class="kpi-value neg" id="kpiIrrDelay">18.4%</div><div class="kpi-sub" id="kpiIrrSpread">Delay Drag: -670 bps</div></div>
+          <div class="kpi"><div class="kpi-label">Stabilised NOI</div><div class="kpi-value" id="kpiExit" data-gbp-template="£13.5M/yr">£13.5M/yr</div><div class="kpi-sub" id="kpiNoi" data-gbp-template="Stabilized NOI: £12.0M/yr (Auto)">Stabilized NOI: £12.0M/yr (Auto)</div></div>
+          <div class="kpi"><div class="kpi-label">Equity Payback</div><div class="kpi-value" id="kpiIrrPreLeased">Yr 12.3</div><div class="kpi-sub" id="kpiExitTiming">Baseline, cash back to zero</div></div>
+        <div class="kpi"><div class="kpi-label" id="kpiIrrBaseLabel">Baseline Hold IRR</div><div class="kpi-value pos" id="kpiIrrBase">7.0%</div><div class="kpi-sub" id="kpiIrrPhased">Upside case: 8.0%</div></div>
+          <div class="kpi"><div class="kpi-label">12-Mo Grid Delay IRR</div><div class="kpi-value neg" id="kpiIrrDelay">6.0%</div><div class="kpi-sub" id="kpiIrrSpread">Delay Drag: -100 bps</div></div>
         </div>
 
         <div class="card">
-          <h2 data-gbp-template="Cumulative Levered Equity Cash Flow (£M) — Years 0 to 6">Cumulative Levered Equity Cash Flow (£M) — Years 0 to 6</h2>
+          <h2 id="cashChartTitle">Cumulative Levered Equity Cash Flow (£M)</h2>
           <div class="chart-wrap"><div class="cash-chart-box"><canvas id="cashChart"></canvas></div></div>
         <div id="irrBridgeCard" class="glass" style="margin-top:18px;padding:16px;border-radius:16px;clear:both;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px;flex-wrap:wrap;">
-            <span style="font-size:0.85rem;font-weight:700;letter-spacing:0.04em;color:#e2e8f0;">LEVERED IRR UPSIDE BRIDGE</span>
-            <span id="irrBridgeNote" style="font-size:0.78rem;color:var(--muted);">16% hurdle</span>
+            <span style="font-size:0.85rem;font-weight:700;letter-spacing:0.04em;color:#e2e8f0;">HOLD IRR UPSIDE BRIDGE</span>
+            <span id="irrBridgeNote" style="font-size:0.78rem;color:var(--muted);">8% hurdle</span>
           </div>
           <div style="font-size:0.76rem;color:var(--muted);line-height:1.4;margin-bottom:12px;">
-            Dated monthly model: capex is spent across each build phase by its budget share, NOI starts at each hall's RFS, and the asset is sold a fixed number of months after the last hall goes live. Each bar adds one lever on top of the previous one.
+            Monthly cash flows: capex is spent across each build phase by its budget share, NOI starts at each hall's RFS and runs to the end of the hold. Nothing is sold. Each bar adds one lever on top of the previous one.
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:4px 18px;margin-bottom:10px;">
             <div class="slider-group">
@@ -375,10 +390,6 @@
             <div class="slider-group">
               <div class="slider-header"><span>Lease-up to stabilised (unlet case)</span><span class="slider-val" id="valLeaseUp">12 mos</span></div>
               <input type="range" id="leaseUpMonths" min="0" max="36" step="1" value="12" />
-            </div>
-            <div class="slider-group">
-              <div class="slider-header"><span>Exit after final RFS</span><span class="slider-val" id="valExitAfterRfs">9 mos</span></div>
-              <input type="range" id="exitAfterRfsMonths" min="3" max="36" step="1" value="9" />
             </div>
           </div>
           <div class="bridge-chart-box">
@@ -391,8 +402,8 @@
           <h2 data-gbp-template="Annual Net Equity Cash Flow Ledger (£M)">Annual Net Equity Cash Flow Ledger (£M)</h2>
           <table>
             <thead>
-              <tr>
-                <th>Scenario</th><th>Yr 0</th><th>Yr 1</th><th>Yr 2</th><th>Yr 3</th><th>Yr 4</th><th>Yr 5</th><th>Yr 6</th><th>Levered IRR</th>
+              <tr id="ledgerHead">
+                <th>Scenario</th><th>Yr 0</th><th>Yr 1</th><th>Yr 2</th><th>Yr 3</th><th>Yr 4</th><th>Yr 5</th><th>Yr 6–19</th><th>Total</th><th>Hold IRR</th>
               </tr>
             </thead>
             <tbody id="ledgerBody"></tbody>
