@@ -53,7 +53,9 @@ const DEFAULTS = {
   ltc: 0,
   debtRate: 0.0,
   rfsAccelWeeks: 8,
-  leaseUpMonths: 12,
+  perTranche: 2,
+  trancheMonths: 3,
+  viewYears: 5,
   holdYears: 20,
   hurdle: 8,
   residualOn: false,
@@ -185,13 +187,12 @@ function initChart() {
   cashChart = new Chart(ctx, {
     type: "line",
     data: {
-      labels: ["Yr 0", "Yr 1", "Yr 2", "Yr 3", "Yr 4", "Yr 5", "Yr 6"],
+      labels: [],
       datasets: [
-        { label: "Baseline (Single RFS)", data: [], borderColor: "#38bdf8", backgroundColor: "rgba(56,189,248,0.12)", tension: 0.25, borderWidth: 2.5 },
-        { label: "Phased RFS", data: [], borderColor: "#34d399", tension: 0.25, borderWidth: 2 },
-        { label: "Phased + Earlier RFS", data: [], borderColor: "#a78bfa", tension: 0.25, borderWidth: 2 },
-        { label: "12-Mo Grid Delay", data: [], borderColor: "#f87171", tension: 0.25, borderWidth: 2.5, borderDash: [6, 4] },
-        { label: "Upside (Phased, Earlier, Pre-Leased)", data: [], borderColor: "#fbbf24", tension: 0.25, borderWidth: 2.5 }
+        { label: "Baseline (All Halls at Last RFS)", data: [], borderColor: "#38bdf8", backgroundColor: "rgba(56,189,248,0.12)", tension: 0, borderWidth: 2.5 },
+        { label: "Phased RFS", data: [], borderColor: "#34d399", tension: 0, borderWidth: 2.5 },
+        { label: "Phased + Earlier RFS", data: [], borderColor: "#fbbf24", tension: 0, borderWidth: 2.5 },
+        { label: "12-Mo Grid Delay", data: [], borderColor: "#f87171", tension: 0, borderWidth: 2.5, borderDash: [6, 4] }
       ]
     },
     options: {
@@ -204,6 +205,10 @@ function initChart() {
         legend: { labels: { color: "#cbd5e1", boxWidth: 14 } },
         tooltip: {
           callbacks: {
+            title: function(items) {
+              const m = items && items.length ? items[0].dataIndex : 0;
+              return "Month " + m + " (Yr " + (m / 12).toFixed(2) + ")";
+            },
             label: function(ctx) {
               const c = getActiveCurrency();
               const y = ctx.parsed && ctx.parsed.y;
@@ -216,7 +221,17 @@ function initChart() {
         }
       },
       scales: {
-        x: { ticks: { color: "#c3cedd" }, grid: { color: "rgba(255,255,255,0.10)" } },
+        x: {
+          ticks: {
+            color: "#c3cedd",
+            autoSkip: false,
+            maxRotation: 0,
+            callback: function(v, i) { return i % 12 === 0 ? "Yr " + i / 12 : ""; }
+          },
+          grid: {
+            color: function(ctx) { return ctx.index % 12 === 0 ? "rgba(255,255,255,0.10)" : "rgba(0,0,0,0)"; }
+          }
+        },
         y: {
           ticks: {
             color: "#c3cedd",
@@ -244,7 +259,11 @@ function numVal(id, fallback) {
 // Capex is spent evenly within each phase by its budget share; debt funds the
 // LTC share of each draw and charges interest monthly during the build; from the
 // final RFS the loan amortises (level monthly payments) to zero by the end of
-// the hold. NOI starts hall by hall at RFS and runs to the end of the hold.
+// the hold. Halls go live in tranches (p.perTranche halls every p.trancheMonths
+// months from the first RFS) and earn 100% of their rent from their RFS date.
+// Phased: each tranche earns from its own RFS. Not phased (baseline): every
+// hall is switched on together at the last tranche date. OFCI spend runs from
+// the end of Shell & Core to the last RFS in both cases.
 // Only if switched on, a residual (book) value is counted in the last month.
 // ---------------------------------------------------------------------------
 function holdScenario(p, o) {
@@ -252,25 +271,24 @@ function holdScenario(p, o) {
   const landEnd = p.landW / 52;
   const shellStart = landEnd + (o.gridDelayWeeks || 0) / 52;
   const shellEnd = shellStart + p.shellW / 52;
-  const ofciEnd = shellEnd + ofciW / 52;
+  const firstRfs = shellEnd + ofciW / 52;
+  const n = Math.max(1, Math.round(p.halls));
+  const per = Math.max(1, Math.min(n, Math.round(p.perTranche)));
+  const tranches = Math.ceil(n / per);
+  const gapYrs = Math.max(0, p.trancheMonths) / 12;
+  const ofciEnd = firstRfs + (tranches - 1) * gapYrs;   // last RFS
   const phases = [
     { s: 0, e: landEnd, capex: p.totalCapex * p.landR },
     { s: shellStart, e: shellEnd, capex: p.totalCapex * p.shellR },
     { s: shellEnd, e: ofciEnd, capex: p.totalCapex * p.ofciR }
   ];
-  const n = Math.max(1, Math.round(p.halls));
   const rfs = [];
-  for (let k = 1; k <= n; k++) rfs.push(o.phased ? shellEnd + (k / n) * (ofciW / 52) : ofciEnd);
-  const rampYrs = o.preLeased ? 0 : Math.max(0, o.leaseUpMonths) / 12;
+  for (let k = 0; k < n; k++) rfs.push(o.phased ? firstRfs + Math.floor(k / per) * gapYrs : ofciEnd);
 
   function leasedShare(t) {
-    let sum = 0;
-    for (let k = 0; k < n; k++) {
-      const since = t - rfs[k];
-      if (since < 0) continue;
-      sum += rampYrs <= 0 ? 1 : Math.min(1, since / rampYrs);
-    }
-    return sum / n;
+    let live = 0;
+    for (let k = 0; k < n; k++) if (t >= rfs[k] - 1e-9) live += 1;
+    return live / n;
   }
 
   const years = Math.max(1, Math.round(p.holdYears));
@@ -278,6 +296,7 @@ function holdScenario(p, o) {
   const dt = 1 / 12;
   const annual = new Array(years).fill(0);
   const flows = [];
+  const cumMonthly = [0];
   let drawn = 0;
   let payment = null;
   const mRate = p.debtRate / 12;
@@ -318,10 +337,11 @@ function holdScenario(p, o) {
     annual[Math.floor(i / 12)] += cf;
     const prev = cum;
     cum += cf;
+    cumMonthly.push(cum);
     if (cum >= 0 && prev < 0) payback = t1;     // last time cumulative cash turns positive
     if (cum < 0) payback = null;
   }
-  return { irr: computeTimedIRR(flows) * 100, annual: annual, payback: payback, finalRfs: ofciEnd };
+  return { irr: computeTimedIRR(flows) * 100, annual: annual, cumMonthly: cumMonthly, payback: payback, firstRfs: firstRfs, finalRfs: ofciEnd, tranches: tranches };
 }
 
 function initIrrBridgeChart() {
@@ -379,7 +399,7 @@ function initIrrBridgeChart() {
   irrBridgeChart = new Chart(canvas.getContext("2d"), {
     type: "bar",
     data: {
-      labels: ["Baseline", "+ Phased RFS", "+ Earlier RFS", "+ Pre-leased", "Upside case", "Grid delay"],
+      labels: ["Baseline", "+ Phased RFS", "+ Earlier RFS", "Upside case", "Grid delay"],
       datasets: [{ label: "Hold IRR", data: [], backgroundColor: [], borderRadius: 4, borderSkipped: false, maxBarThickness: 64 }]
     },
     plugins: [hurdlePlugin, labelPlugin],
@@ -411,7 +431,7 @@ function initIrrBridgeChart() {
 }
 
 function updateIrrBridge(r) {
-  const base = r.base, phased = r.phased, early = r.early, upside = r.upside, delay = r.delay;
+  const base = r.base, phased = r.phased, early = r.early, upside = r.early, delay = r.delay;
   const hurdle = r.hurdle;
   if (!irrBridgeChart) initIrrBridgeChart();
   if (!irrBridgeChart) return;
@@ -421,22 +441,21 @@ function updateIrrBridge(r) {
   function bps(d) { return (d >= 0 ? "+" : "") + Math.round(d * 100).toLocaleString("en-GB") + " bps"; }
   function payback(res) { return res.payback === null ? " · no payback within hold" : " · payback yr " + res.payback.toFixed(1); }
 
-  const steps = [base.irr, phased.irr, early.irr, upside.irr];
+  const steps = [base.irr, phased.irr, early.irr];
   const data = [];
   const colors = [];
   const info = [];
 
   data.push(fin(base.irr) === null ? null : [Math.min(0, base.irr), base.irr]);
   colors.push("#38bdf8");
-  info.push({ text: pct(base.irr), color: "#e2e8f0", tooltip: "Single RFS at end of OFCI, " + r.leaseUp + "-mo lease-up: " + pct(base.irr) + payback(base) });
+  info.push({ text: pct(base.irr), color: "#e2e8f0", tooltip: "All halls switched on at the last RFS date: " + pct(base.irr) + payback(base) });
 
   const stepNotes = [
-    "Halls go live one by one through OFCI",
-    "OFCI shortened by " + r.savedWeeks + " wks, so income starts sooner",
-    "Capacity let from RFS, no lease-up ramp"
+    r.perTranche + " halls go live every " + r.trancheMonths + " months",
+    "OFCI to first RFS shortened by " + r.savedWeeks + " wks, so every tranche goes live sooner"
   ];
-  const stepRes = [phased, early, upside];
-  for (let k = 1; k <= 3; k++) {
+  const stepRes = [phased, early];
+  for (let k = 1; k <= 2; k++) {
     const a = steps[k - 1];
     const b = steps[k];
     if (!isFinite(a) || !isFinite(b)) {
@@ -461,7 +480,7 @@ function updateIrrBridge(r) {
   irrBridgeChart.data.datasets[0].backgroundColor = colors;
   irrBridgeChart.$bridgeInfo = info;
   irrBridgeChart.$hurdle = hurdle;
-  const vals = [base.irr, phased.irr, early.irr, upside.irr, delay.irr].filter(isFinite);
+  const vals = [base.irr, phased.irr, early.irr, delay.irr].filter(isFinite);
   const hi = vals.length ? Math.max.apply(null, vals.concat([hurdle])) : hurdle + 4;
   const lo = vals.length ? Math.min.apply(null, vals.concat([0])) : 0;
   const stepSize = hi > 20 ? 5 : 2;
@@ -585,24 +604,36 @@ function update() {
 
   // Bridge levers
   const accel = numVal("rfsAccelWeeks", DEFAULTS.rfsAccelWeeks);
-  const leaseUp = numVal("leaseUpMonths", DEFAULTS.leaseUpMonths);
   const savedWeeks = Math.min(accel, Math.max(0, ofciWeeks - 4));
   setText("valRfsAccel", savedWeeks + " wks" + (savedWeeks < accel ? " (max)" : ""));
-  setText("valLeaseUp", leaseUp + " mos");
+
+  // RFS tranches
+  const perEl = byId("perTranche");
+  if (perEl) {
+    perEl.max = String(Math.max(1, halls));
+    if (+perEl.value > halls) perEl.value = String(halls);
+  }
+  const perTranche = Math.max(1, Math.min(halls, numVal("perTranche", DEFAULTS.perTranche)));
+  const trancheMonths = numVal("trancheMonths", DEFAULTS.trancheMonths);
+  const trancheCount = Math.ceil(halls / perTranche);
+  const firstRfsWeeks = totalWeeks;
+  const lastRfsWeeks = Math.round(totalWeeks + (trancheCount - 1) * trancheMonths * 52 / 12);
+  setText("valPerTranche", perTranche + (perTranche === 1 ? " hall" : " halls"));
+  setText("valTrancheMonths", trancheMonths + " mos");
+  setText("rfsPlanNote", trancheCount + (trancheCount === 1 ? " tranche" : " tranches") + ": first RFS week " + firstRfsWeeks + ", last RFS week " + lastRfsWeeks + ". Each hall earns 100% of its rent from its RFS date.");
 
   const p = {
     totalCapex: totalCapex, ltc: ltcPct / 100, debtRate: debtRate,
     landW: landWeeks, shellW: shellWeeks, ofciW: ofciWeeks,
     landR: landRatio, shellR: shellRatio, ofciR: ofciRatio,
     halls: halls, stabNoi: stabilizedNoi,
+    perTranche: perTranche, trancheMonths: trancheMonths,
     holdYears: holdYears, residualOn: residualOn, residualCap: residualCapPct / 100
   };
-  const lu = { leaseUpMonths: leaseUp };
-  const base = holdScenario(p, Object.assign({}, lu, { phased: false, accelWeeks: 0, preLeased: false }));
-  const phased = holdScenario(p, Object.assign({}, lu, { phased: true, accelWeeks: 0, preLeased: false }));
-  const early = holdScenario(p, Object.assign({}, lu, { phased: true, accelWeeks: accel, preLeased: false }));
-  const upside = holdScenario(p, Object.assign({}, lu, { phased: true, accelWeeks: accel, preLeased: true }));
-  const delay = holdScenario(p, Object.assign({}, lu, { phased: false, accelWeeks: 0, preLeased: false, gridDelayWeeks: 52 }));
+  const base = holdScenario(p, { phased: false, accelWeeks: 0 });
+  const phased = holdScenario(p, { phased: true, accelWeeks: 0 });
+  const early = holdScenario(p, { phased: true, accelWeeks: accel });
+  const delay = holdScenario(p, { phased: false, accelWeeks: 0, gridDelayWeeks: 52 });
 
   function pct(v) { return isFinite(v) ? v.toFixed(1) + "%" : "N/A"; }
   const yieldOnCost = totalCapex > 0 ? (stabilizedNoi / totalCapex) * 100 : NaN;
@@ -610,10 +641,10 @@ function update() {
   setText("headerSummary", halls + " Halls · " + totalMw.toFixed(1) + " MW · " + fmtCurM(totalCapex) + " Capex");
   setText("kpiCapex", fmtCurM(totalCapex));
   setText("msCapex", fmtCurM(totalCapex, 0));
-  setText("msWeeks", totalWeeks + " wks");
+  setText("msWeeks", lastRfsWeeks + " wks");
   setText("kpiYoc", "Yield on cost: " + (isFinite(yieldOnCost) ? yieldOnCost.toFixed(2) + "%" : "N/A"));
-  setText("kpiWeeks", totalWeeks + " wks");
-  setText("kpiYears", buildYears.toFixed(2) + " yrs total phases");
+  setText("kpiWeeks", lastRfsWeeks + " wks");
+  setText("kpiYears", "First RFS wk " + firstRfsWeeks + " · " + trancheCount + (trancheCount === 1 ? " tranche" : " tranches"));
   setText("kpiExit", fmtCurM(stabilizedNoi, 1) + "/yr");
   setText("kpiNoi", (isNoiLocked ? "Locked target" : "Auto: capacity × rent") + " · " + fmtCurUnit(rentPerMw, 2, "/kW/mo"));
 
@@ -623,23 +654,28 @@ function update() {
   setText("kpiIrrBase", pct(base.irr));
   const kBase = byId("kpiIrrBase");
   if (kBase) kBase.className = "kpi-value " + (isFinite(base.irr) && base.irr >= hurdle ? "pos" : "neg");
-  setText("kpiIrrPhased", "Upside case: " + pct(upside.irr));
+  setText("kpiIrrPhased", "Phased + earlier RFS: " + pct(early.irr));
   setText("kpiIrrDelay", pct(delay.irr));
   const dragBps = isFinite(base.irr) && isFinite(delay.irr) ? Math.round((delay.irr - base.irr) * 100) : 0;
   setText("kpiIrrSpread", "Delay drag: " + (dragBps >= 0 ? "+" : "") + dragBps + " bps");
 
   updateIrrBridge({
-    base: base, phased: phased, early: early, upside: upside, delay: delay,
-    hurdle: hurdle, holdYears: holdYears, leaseUp: leaseUp, savedWeeks: savedWeeks
+    base: base, phased: phased, early: early, delay: delay,
+    hurdle: hurdle, holdYears: holdYears, savedWeeks: savedWeeks,
+    perTranche: perTranche, trancheMonths: trancheMonths
   });
 
-  setText("cashChartTitle", "Cumulative Levered Equity Cash Flow (" + activeCur.symbol + "M), " + holdYears + "-year hold");
+  // Cash chart: monthly cumulative equity cash over the chosen window
+  const viewYears = Math.min(numVal("viewYears", DEFAULTS.viewYears), holdYears);
+  setText("valViewYears", viewYears + " yrs");
+  setText("cashChartTitle", "Cumulative Levered Equity Cash Flow (" + activeCur.symbol + "M), first " + viewYears + " of " + holdYears + " years");
   if (cashChart && cashChart.data && Array.isArray(cashChart.data.datasets)) {
-    cashChart.data.labels = base.annual.map(function(_, i) { return "Yr " + i; });
-    const series = [base, phased, early, delay, upside];
+    const months = viewYears * 12;
+    cashChart.data.labels = Array.from({ length: months + 1 }, function(_, i) { return "M" + i; });
+    const series = [base, phased, early, delay];
     cashChart.data.datasets.forEach(function(d, i) {
       if (!series[i]) return;
-      d.data = cumulative(series[i].annual).map(function(x) { return +fxVal(x).toFixed(2); });
+      d.data = series[i].cumMonthly.slice(0, months + 1).map(function(x) { return +fxVal(x).toFixed(2); });
     });
     cashChart.update("none");
   }
@@ -658,10 +694,9 @@ function update() {
   const tbody = byId("ledgerBody");
   if (tbody) {
     const rows = [
-      { name: "Baseline (single RFS)", res: base },
+      { name: "Baseline (all halls at last RFS)", res: base },
       { name: "Phased RFS", res: phased },
       { name: "Phased + earlier RFS", res: early },
-      { name: "Upside (+ pre-leased)", res: upside },
       { name: "12-mo grid delay", res: delay }
     ];
     tbody.innerHTML = rows.map(function(r) {
@@ -727,7 +762,7 @@ function bindControls() {
   [
     "grdMw", "halls", "costPerMw", "rentPerMw", "lockNoi", "targetNoi",
     "landWeeks", "shellWeeks", "ofciWeeks", "ltc", "debtRate",
-    "rfsAccelWeeks", "leaseUpMonths", "holdYears", "hurdle", "residualOn", "residualCap"
+    "rfsAccelWeeks", "perTranche", "trancheMonths", "viewYears", "holdYears", "hurdle", "residualOn", "residualCap"
   ].forEach(function(id) {
     const el = byId(id);
     if (!el) return;

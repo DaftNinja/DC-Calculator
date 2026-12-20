@@ -320,13 +320,22 @@
           <input type="range" id="shellPct" min="0" max="100" step="1" value="45" / style="accent-color:#fbbf24;">
         </div>
         <div class="slider-group">
-          <div class="slider-header"><span>OFCI (Fit-Out)</span><span class="slider-val" id="valOfciWeeks">38 wks</span></div>
+          <div class="slider-header"><span>OFCI (Fit-Out) to first RFS</span><span class="slider-val" id="valOfciWeeks">38 wks</span></div>
           <input type="range" id="ofciWeeks" min="12" max="104" step="2" value="38" />
         </div>
         <div class="slider-group" style="margin-top:-6px;padding-left:10px;border-left:2px solid #334155;">
           <div class="slider-header"><span>OFCI Budget (% Capex)</span><span class="slider-val" id="valOfciPct" style="color:#fbbf24;">35%</span></div>
           <input type="range" id="ofciPct" min="0" max="100" step="1" value="35" / style="accent-color:#fbbf24;">
         </div>
+        <div class="slider-group">
+          <div class="slider-header"><span>Halls per RFS tranche</span><span class="slider-val" id="valPerTranche">2 halls</span></div>
+          <input type="range" id="perTranche" min="1" max="30" step="1" value="2" />
+        </div>
+        <div class="slider-group">
+          <div class="slider-header"><span>Months between RFS tranches</span><span class="slider-val" id="valTrancheMonths">3 mos</span></div>
+          <input type="range" id="trancheMonths" min="1" max="12" step="1" value="3" />
+        </div>
+        <div id="rfsPlanNote" style="font-size:0.76rem;color:var(--muted);margin:-6px 0 14px;line-height:1.35;">2 tranches: first RFS week 104, last RFS week 117. Each hall earns 100% of its rent from its RFS date.</div>
 
         <div class="divider"></div>
         <h2>3. Capital Stack & Hold</h2>
@@ -364,7 +373,7 @@
       <div>
         <div class="kpi-grid">
           <div class="kpi"><div class="kpi-label">Total Build Capex</div><div class="kpi-value" id="kpiCapex" data-gbp-template="£462.1M">£462.1M</div><div class="kpi-sub" id="kpiYoc">Yield on Cost: 9.20%</div></div>
-          <div class="kpi"><div class="kpi-label">Total Build Schedule</div><div class="kpi-value" id="kpiWeeks">104 wks</div><div class="kpi-sub" id="kpiYears">2.00 yrs total phases</div></div>
+          <div class="kpi"><div class="kpi-label">Build to Last RFS</div><div class="kpi-value" id="kpiWeeks">104 wks</div><div class="kpi-sub" id="kpiYears">2.00 yrs total phases</div></div>
           <div class="kpi"><div class="kpi-label">Stabilised NOI</div><div class="kpi-value" id="kpiExit" data-gbp-template="£13.5M/yr">£13.5M/yr</div><div class="kpi-sub" id="kpiNoi" data-gbp-template="Stabilized NOI: £12.0M/yr (Auto)">Stabilized NOI: £12.0M/yr (Auto)</div></div>
           <div class="kpi"><div class="kpi-label">Equity Payback</div><div class="kpi-value" id="kpiIrrPreLeased">Yr 12.3</div><div class="kpi-sub" id="kpiExitTiming">Baseline, cash back to zero</div></div>
         <div class="kpi"><div class="kpi-label" id="kpiIrrBaseLabel">Baseline Hold IRR</div><div class="kpi-value pos" id="kpiIrrBase">7.0%</div><div class="kpi-sub" id="kpiIrrPhased">Upside case: 8.0%</div></div>
@@ -373,6 +382,10 @@
 
         <div class="card">
           <h2 id="cashChartTitle">Cumulative Levered Equity Cash Flow (£M)</h2>
+          <div class="slider-group" style="max-width:360px;">
+            <div class="slider-header"><span>Years shown</span><span class="slider-val" id="valViewYears">5 yrs</span></div>
+            <input type="range" id="viewYears" min="5" max="15" step="1" value="5" />
+          </div>
           <div class="chart-wrap"><div class="cash-chart-box"><canvas id="cashChart"></canvas></div></div>
         <div id="irrBridgeCard" class="glass" style="margin-top:18px;padding:16px;border-radius:16px;clear:both;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px;flex-wrap:wrap;">
@@ -380,16 +393,12 @@
             <span id="irrBridgeNote" style="font-size:0.78rem;color:var(--muted);">8% hurdle</span>
           </div>
           <div style="font-size:0.76rem;color:var(--muted);line-height:1.4;margin-bottom:12px;">
-            Monthly cash flows: capex is spent across each build phase by its budget share, NOI starts at each hall's RFS and runs to the end of the hold. Nothing is sold. Each bar adds one lever on top of the previous one.
+            Monthly cash flows: capex is spent across each build phase by its budget share; each hall earns full rent from its RFS date to the end of the hold. Nothing is sold. Baseline switches every hall on at the last tranche date; phased RFS switches each tranche on as it is ready. Each bar adds one lever on top of the previous one.
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:4px 18px;margin-bottom:10px;">
             <div class="slider-group">
               <div class="slider-header"><span>Earlier RFS (OFCI weeks saved)</span><span class="slider-val" id="valRfsAccel">8 wks</span></div>
               <input type="range" id="rfsAccelWeeks" min="0" max="26" step="1" value="8" />
-            </div>
-            <div class="slider-group">
-              <div class="slider-header"><span>Lease-up to stabilised (unlet case)</span><span class="slider-val" id="valLeaseUp">12 mos</span></div>
-              <input type="range" id="leaseUpMonths" min="0" max="36" step="1" value="12" />
             </div>
           </div>
           <div class="bridge-chart-box">
