@@ -316,8 +316,10 @@ function numVal(id, fallback) {
 // the hold. Halls go live in tranches (p.perTranche halls every p.trancheMonths
 // months from the first RFS) and earn 100% of their rent from their RFS date.
 // Phased: each tranche earns from its own RFS. Not phased (baseline): every
-// hall is switched on together at the last tranche date. OFCI spend runs from
-// the end of Shell & Core to the last RFS in both cases.
+// hall is switched on together at the last tranche date. OFCI spend follows the
+// tranches in both cases: each tranche's share of the OFCI budget (by hall
+// count) is spent evenly over the OFCI weeks before the date it is ready, so
+// the baseline carries the cost of finished halls that sit empty.
 // Only if switched on, a residual (book) value is counted in the last month.
 // ---------------------------------------------------------------------------
 function holdScenario(p, o) {
@@ -333,9 +335,13 @@ function holdScenario(p, o) {
   const ofciEnd = firstRfs + (tranches - 1) * gapYrs;   // last RFS
   const phases = [
     { s: 0, e: landEnd, capex: p.totalCapex * p.landR },
-    { s: shellStart, e: shellEnd, capex: p.totalCapex * p.shellR },
-    { s: shellEnd, e: ofciEnd, capex: p.totalCapex * p.ofciR }
+    { s: shellStart, e: shellEnd, capex: p.totalCapex * p.shellR }
   ];
+  for (let k = 0; k < tranches; k++) {
+    const hallsInTranche = Math.min(per, n - k * per);
+    const ready = firstRfs + k * gapYrs;
+    phases.push({ s: ready - ofciW / 52, e: ready, capex: p.totalCapex * p.ofciR * (hallsInTranche / n) });
+  }
   const rfs = [];
   for (let k = 0; k < n; k++) rfs.push(o.phased ? firstRfs + Math.floor(k / per) * gapYrs : ofciEnd);
 
