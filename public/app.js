@@ -171,6 +171,59 @@ function applyBridgeSizing(chart) {
   chart.$labelFont = narrow ? "bold 9px sans-serif" : "bold 11px sans-serif";
 }
 
+// Dashed vertical line at each RFS tranche, labelled with the running total of
+// halls and MW live. Labels that would overlap drop to the next row.
+const rfsMarksPlugin = {
+  id: "rfsMarks",
+  afterDatasetsDraw(chart) {
+    const marks = chart.$rfsMarks || [];
+    const area = chart.chartArea;
+    const x = chart.scales && chart.scales.x;
+    if (!marks.length || !area || !x) return;
+    const narrow = isNarrow();
+    const ctx = chart.ctx;
+    const rowH = narrow ? 15 : 18;
+    const rowEnds = [];
+    ctx.save();
+    ctx.font = (narrow ? "600 9px " : "600 11px ") + "Inter, system-ui, sans-serif";
+    const visible = marks
+      .map(function(m) { return Object.assign({ px: x.getPixelForValue(m.month) }, m); })
+      .filter(function(m) { return isFinite(m.px) && m.px >= area.left - 1 && m.px <= area.right + 1; });
+    // Lines first, so no dash runs across a label
+    visible.forEach(function(m) {
+      ctx.strokeStyle = m.color;
+      ctx.globalAlpha = 0.8;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(m.px, area.top);
+      ctx.lineTo(m.px, area.bottom);
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    visible.forEach(function(m) {
+      const w = ctx.measureText(m.label).width + 10;
+      const lx = Math.min(Math.max(m.px - w / 2, area.left), area.right - w);
+      let row = 0;
+      while (rowEnds[row] !== undefined && rowEnds[row] > lx - 4) row++;
+      rowEnds[row] = lx + w;
+      const ly = area.top + 4 + row * rowH;
+      ctx.fillStyle = "rgba(2, 37, 57, 0.92)";
+      ctx.strokeStyle = m.color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(lx, ly, w, rowH - 3, 6); else ctx.rect(lx, ly, w, rowH - 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#d1fae5";
+      ctx.textBaseline = "middle";
+      ctx.fillText(m.label, lx + 5, ly + (rowH - 3) / 2 + 0.5);
+    });
+    ctx.restore();
+  }
+};
+
 let cashChart = null;
 let irrBridgeChart = null;
 
@@ -186,6 +239,7 @@ function initChart() {
   const ctx = canvas.getContext("2d");
   cashChart = new Chart(ctx, {
     type: "line",
+    plugins: [rfsMarksPlugin],
     data: {
       labels: [],
       datasets: [
@@ -341,7 +395,13 @@ function holdScenario(p, o) {
     if (cum >= 0 && prev < 0) payback = t1;     // last time cumulative cash turns positive
     if (cum < 0) payback = null;
   }
-  return { irr: computeTimedIRR(flows) * 100, annual: annual, cumMonthly: cumMonthly, payback: payback, firstRfs: firstRfs, finalRfs: ofciEnd, tranches: tranches };
+  const rfsSchedule = [];
+  if (o.phased) {
+    for (let k = 0; k < tranches; k++) rfsSchedule.push({ t: firstRfs + k * gapYrs, halls: Math.min(n, (k + 1) * per) });
+  } else {
+    rfsSchedule.push({ t: ofciEnd, halls: n });
+  }
+  return { irr: computeTimedIRR(flows) * 100, annual: annual, cumMonthly: cumMonthly, payback: payback, firstRfs: firstRfs, finalRfs: ofciEnd, tranches: tranches, rfsSchedule: rfsSchedule };
 }
 
 function initIrrBridgeChart() {
@@ -673,6 +733,14 @@ function update() {
     const months = viewYears * 12;
     cashChart.data.labels = Array.from({ length: months + 1 }, function(_, i) { return "M" + i; });
     const series = [base, phased, early, delay];
+    const mwFmt = function(v) { return (+v.toFixed(1)).toLocaleString("en-GB", { maximumFractionDigits: 1 }); };
+    cashChart.$rfsMarks = phased.rfsSchedule.map(function(m) {
+      return {
+        month: m.t * 12,
+        color: "#34d399",
+        label: m.halls + (m.halls === 1 ? " hall · " : " halls · ") + mwFmt(m.halls * grdMw) + " MW"
+      };
+    });
     cashChart.data.datasets.forEach(function(d, i) {
       if (!series[i]) return;
       d.data = series[i].cumMonthly.slice(0, months + 1).map(function(x) { return +fxVal(x).toFixed(2); });
